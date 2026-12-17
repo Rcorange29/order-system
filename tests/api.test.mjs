@@ -28,6 +28,7 @@ function database(overrides = {}) {
               if (sql.includes('FROM delivery_points WHERE id')) return overrides.point === null ? null : { id: 2, fee: 10, threshold: overrides.threshold ?? 1000, is_active: 1 }
               if (sql.includes('COALESCE(SUM(total)')) return { t: overrides.confirmedTotal ?? 100, confirmed_total: overrides.confirmedTotal ?? 100, confirmed_count: 1 }
               if (sql.includes('FROM orders WHERE id = ? AND user_id = ?')) return overrides.proofOrder || { id: 5, payment_method: 'wechat_transfer', payment_status: 'pending', status: 'pending' }
+              if (sql.includes("key='checkout_enabled'")) return { value: overrides.checkoutFlag ?? '1' }
               if (sql.includes('SELECT value FROM settings')) return { value: '1.2' }
               if (sql.includes('WHERE o.order_no =')) return { id: 5, order_no: values[0], total: 30, delivery_fee: 10 }
               return null
@@ -36,7 +37,10 @@ function database(overrides = {}) {
             async run() { return { success: true, meta: { changes: 1 } } }
           }
         },
-        async first() { return { value: '1.2' } },
+        async first() {
+          if (sql.includes("key='checkout_enabled'")) return { value: overrides.checkoutFlag ?? '1' }
+          return { value: '1.2' }
+        },
         async all() { return { results: [] } }
       }
     },
@@ -176,3 +180,33 @@ test('filters admin order history by user and validates exchange rate', async ()
   assert.equal(badRate.status, 400)
 })
 
+
+test('checkout switch blocks new orders and is exposed to the client', async () => {
+  const { onRequest: settings } = await import('../functions/api/settings.js')
+
+  const open = await settings({ request: new Request('https://example.com/api/settings'), env: { DB: database() } })
+  assert.equal((await open.json()).checkout_enabled, true)
+
+  const closed = await settings({ request: new Request('https://example.com/api/settings'), env: { DB: database({ checkoutFlag: '0' }) } })
+  assert.equal((await closed.json()).checkout_enabled, false)
+
+  const blockedDb = database({ checkoutFlag: '0' })
+  const blocked = await call(orders, blockedDb, '/api/orders', 'POST', orderBody())
+  assert.equal(blocked.status, 503)
+  assert.equal((await blocked.json()).code, 'CHECKOUT_CLOSED')
+  assert.ok(!blockedDb.state.batches.length, 'maintenance must stop the order before any insert')
+
+  const allowed = await call(orders, database(), '/api/orders', 'POST', orderBody())
+  assert.equal(allowed.status, 201)
+})
+
+test('admin can turn the checkout switch on and off without touching the rate', async () => {
+  const db = database({ checkoutFlag: '0' })
+  const res = await call(adminSettings, db, '/api/admin/settings', 'POST', { checkout_enabled: false })
+  assert.equal(res.status, 200)
+  const write = db.state.queries.find(q => q.sql.includes("INSERT OR REPLACE INTO settings") && q.values[0] === '0')
+  assert.ok(write, 'closing checkout must persist checkout_enabled=0')
+  assert.ok(db.state.queries.some(q => q.sql.includes("VALUES ('checkout_enabled'")), 'switch must use its own settings key')
+  const empty = await call(adminSettings, db, '/api/admin/settings', 'POST', {})
+  assert.equal(empty.status, 400)
+})

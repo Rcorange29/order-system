@@ -258,6 +258,8 @@ export default function App() {
   const { cart, setCart, adoptGuest, clearGuest } = usePersistentCart(currentUser)
   const [showCart, setShowCart] = useState(false)
   const [showCheckout, setShowCheckout] = useState(false)
+  const [checkoutEnabled, setCheckoutEnabled] = useState(true)
+  const [showMaintenance, setShowMaintenance] = useState(false)
   const [orderSubmitting, setOrderSubmitting] = useState(false)
   const [orders, setOrders] = useState([])
   const [selectedOrder, setSelectedOrder] = useState(null)
@@ -449,7 +451,7 @@ export default function App() {
   useEffect(() => {
     fetch(`${API}/products`).then(r => r.json()).then(setProducts)
     fetch(`${API}/categories`).then(r => r.json()).then(setCategories)
-    fetch(`${API}/settings`).then(r => r.json()).then(d => setExchangeRate(d.exchange_rate || 1.2)).catch(()=>{})
+    fetch(`${API}/settings`).then(r => r.json()).then(d => { setExchangeRate(d.exchange_rate || 1.2); setCheckoutEnabled(d.checkout_enabled !== false) }).catch(()=>{})
   }, [])
 
   useEffect(() => {
@@ -615,6 +617,7 @@ export default function App() {
   const submitOrder = async () => {
     if (orderSubmitting) return
     if (!requireLogin()) return
+    if (!checkoutEnabled) { setShowCheckout(false); setShowMaintenance(true); return }
     if (cartItems.length === 0) { showToast(t('copy017')); return }
     let customer = '', phone = '', address = ''
     if (deliveryType === 'pickup') {
@@ -645,6 +648,12 @@ export default function App() {
         items: cartItems.map(item => ({ product_id: item.product.id, quantity: item.qty, variant: item.variantLabel || '' }))
       })
     })
+    if (res.status === 503) {
+      setCheckoutEnabled(false)
+      setShowCheckout(false)
+      setShowMaintenance(true)
+      return
+    }
     if (res.ok) {
       const data = await res.json()
       showToast(t('copy019'))
@@ -753,9 +762,20 @@ export default function App() {
     showToast(t('copy025'))
   }
 
-  const openCheckout = () => {
+  const openCheckout = async () => {
     if (!requireLogin()) return
     if (cartCount === 0) { showToast(t('copy026')); return }
+    // 点“去结算”时先问一次服务器：后台若已停机接单，直接拦住，不进入任何付款渠道
+    let enabled = checkoutEnabled
+    try {
+      const r = await fetch(`${API}/settings`)
+      if (r.ok) {
+        const d = await r.json()
+        enabled = d.checkout_enabled !== false
+        setCheckoutEnabled(enabled)
+      }
+    } catch (e) {}
+    if (!enabled) { setShowMaintenance(true); return }
     const def = addresses.find(a => a.isDefault) || addresses[0]
     setCheckoutAddrId(def?.id || null)
     setPaymentCurrency(currency || 'CNY')
@@ -1623,6 +1643,21 @@ export default function App() {
         </div>
       )}
 
+      {/* 网站维护中：点“去结算”时拦截，不进入任何付款渠道 */}
+      {showMaintenance && (
+        <div className="checkout-overlay" style={{ zIndex: 6000 }} onClick={() => setShowMaintenance(false)}>
+          <div className="checkout-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: 360, textAlign: 'center' }}>
+            <div style={{ fontSize: 44, marginBottom: 10 }}>🛠️</div>
+            <h3 style={{ marginBottom: 12 }}>{t('copy277')}</h3>
+            <p style={{ fontSize: 14, color: '#666', lineHeight: 1.7, marginBottom: 16 }}>{t('copy278')}</p>
+            <p style={{ fontSize: 13, color: '#666', marginBottom: 18 }}>
+              {t('copy279')}<br /><b>{BOSS_WECHAT}</b>
+            </p>
+            <button type="button" className="btn-submit" style={{ width: '100%' }} onClick={() => setShowMaintenance(false)}>{t('copy280')}</button>
+          </div>
+        </div>
+      )}
+
       {/* 新手指引弹窗 */}
       {/* 首次进入选择币种（仅未登录访客首次可见；已登录用户不再显示） */}
       {!currency && authChecked === true && !currentUser && (
@@ -1943,8 +1978,8 @@ function AddressPage({ t, addresses, selectedId, onSelect, onEdit, onAdd, onDele
               <div className="name-row">{a.name} <span className="phone">{a.phone}</span> {a.isDefault && <span style={{ background: 'var(--market-green)', color: '#fff', fontSize: 10, padding: '1px 6px', borderRadius: 4, marginLeft: 8 }}>{t('copy210')}</span>}</div>
               <div className="detail">{a.detail}</div>
               <div className="addr-actions">
-                <span onClick={e => { e.stopPropagation(); onEdit(a) }}>{t('copy211')}</span>
-                <span className="del" onClick={e => { e.stopPropagation(); onDelete(a.id) }}>{t('copy212')}</span>
+                <span onClick={e => { e.stopPropagation(); onEdit(a) }}>{t('copy281')}</span>
+                <span className="del" onClick={e => { e.stopPropagation(); onDelete(a.id) }}>{t('copy282')}</span>
               </div>
             </div>
           </div>

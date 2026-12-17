@@ -37,6 +37,12 @@ export async function onRequest(context) {
   }
   if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
 
+  // 下单开关：后台关闭后，任何渠道都无法创建新订单（浏览、购物车、老订单付款凭证不受影响）
+  const checkoutFlag = await env.DB.prepare("SELECT value FROM settings WHERE key='checkout_enabled'").first()
+  if (String(checkoutFlag?.value ?? '1') === '0') {
+    return json({ error: '网站维护中，暂时无法下单', code: 'CHECKOUT_CLOSED' }, 503)
+  }
+
   const body = await readBody(request)
   if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > MAX_ITEMS) {
     return json({ error: '请选择商品（最多100项）' }, 400)

@@ -991,12 +991,18 @@ function CategoryManage({ categories, reload, showToast, canManage }) {
 
 function SettingsPage({ authFetch, showToast, canManage }) {
   const [rate, setRate] = useState(1.2)
+const [checkoutOn, setCheckoutOn] = useState(true)
+  const [loaded, setLoaded] = useState(false)
   const [points, setPoints] = useState([])
   const [dates, setDates] = useState({})
   const [savingPoint, setSavingPoint] = useState(null)
   const todayHK = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10)
   useEffect(() => {
-    authFetch(`${API}/admin/settings`).then(r => r.json()).then(d => setRate(d.exchange_rate || 1.2)).catch(()=>{})
+    authFetch(`${API}/admin/settings`).then(r => r.json()).then(d => {
+      setRate(d.exchange_rate || 1.2)
+      setCheckoutOn(d.checkout_enabled !== false)
+      setLoaded(true)
+    }).catch(()=>{})
     authFetch(`${API}/delivery-points`).then(r => r.json()).then(data => {
       if (!Array.isArray(data)) throw new Error('无法读取服务点')
       setPoints(data)
@@ -1004,10 +1010,22 @@ function SettingsPage({ authFetch, showToast, canManage }) {
     }).catch(() => showToast('无法读取服务点，请刷新后重试'))
   }, [])
   const save = async () => {
-    const r = await authFetch(`${API}/admin/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ exchange_rate: parseFloat(rate) }) })
+    const r = await authFetch(`${API}/admin/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ exchange_rate: parseFloat(rate), checkout_enabled: checkoutOn }) })
     const d = await r.json()
     if (d.ok) showToast('已保存，用户端实时生效')
     else showToast('保存失败')
+  }
+const toggleCheckout = async next => {
+    setCheckoutOn(next)
+    const r = await authFetch(`${API}/admin/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ checkout_enabled: next }) })
+    const d = await r.json().catch(() => ({}))
+    if (d.ok) {
+      setCheckoutOn(d.checkout_enabled !== false)
+      showToast(next ? '已开放下单' : '已停止接单，顾客点“去结算”会被拦下')
+    } else {
+      setCheckoutOn(!next)
+      showToast('保存失败')
+    }
   }
   const saveSchedule = async (point, groupFormed) => {
     const deliveryDate = dates[point.id] || ''
@@ -1031,6 +1049,22 @@ function SettingsPage({ authFetch, showToast, canManage }) {
   return (
     <div>
       <h2>系统设置</h2>
+      <div style={{ background: '#fff', padding: 20, borderRadius: 8, maxWidth: 500, marginBottom: 16 }}>
+        <h3 style={{ marginBottom: 12 }}>🛒 下单开关</h3>
+        <p style={{ fontSize: 13, color: '#999', marginBottom: 12 }}>
+          关掉后顾客点“去结算”就会看到“网站维护中”，不能下新单。<br/>
+          商品浏览、购物车、查订单、上传付款凭证都照常可用。
+        </p>
+        <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+          <button onClick={() => toggleCheckout(true)} disabled={!loaded || !canManage}
+            style={{ padding: '8px 20px', borderRadius: 6, border: checkoutOn ? '2px solid #17a34a' : '1px solid #ddd', background: checkoutOn ? '#e8f7ee' : '#fff', color: checkoutOn ? '#17a34a' : '#666', cursor: 'pointer', fontWeight: checkoutOn ? 700 : 400 }}>开放下单</button>
+          <button onClick={() => toggleCheckout(false)} disabled={!loaded || !canManage}
+            style={{ padding: '8px 20px', borderRadius: 6, border: !checkoutOn ? '2px solid #ff4444' : '1px solid #ddd', background: !checkoutOn ? '#fff0f0' : '#fff', color: !checkoutOn ? '#ff4444' : '#666', cursor: 'pointer', fontWeight: !checkoutOn ? 700 : 400 }}>停止接单</button>
+        </div>
+        <p style={{ fontSize: 13, marginTop: 12, color: checkoutOn ? '#17a34a' : '#ff4444', fontWeight: 600 }}>
+          当前状态：{checkoutOn ? '正常接单' : '维护中，停止接单'}
+        </p>
+      </div>
       <div style={{ background: '#fff', padding: 20, borderRadius: 8, maxWidth: 500 }}>
         <h3 style={{ marginBottom: 12 }}>💱 汇率设置</h3>
         <p style={{ fontSize: 13, color: '#999', marginBottom: 12 }}>
